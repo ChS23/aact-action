@@ -1,0 +1,13 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+' `orders` reaches into the database directly — the crud rule flags this.
+System_Boundary(checkout, "Checkout") {
+  Container(orders, "Orders Service")
+  Container(orders_repo, "Orders Repo", "PostgreSQL driver")
+  ContainerDb(orders_db, "Orders DB")
+}
+
+Rel(orders_repo, orders_db, "PostgreSQL")
+Rel(orders, orders_db, "PostgreSQL")
+@enduml

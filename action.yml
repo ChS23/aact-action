@@ -1,0 +1,141 @@
+name: aact architecture check
+description: Lint C4 architecture-as-code and surface violations in GitHub Code Scanning
+author: ChS23
+
+branding:
+  icon: git-merge
+  color: purple
+
+inputs:
+  source:
+    description: Architecture source — file or directory. Omit to take it from aact.config.ts.
+    required: false
+    default: ""
+  config:
+    description: Path to the aact config file. Defaults to c12 auto-discovery from the working directory.
+    required: false
+    default: ""
+  version:
+    description: npm version or dist-tag of aact to run.
+    required: false
+    default: beta
+  working-directory:
+    description: Directory to run aact in.
+    required: false
+    default: "."
+  sarif-file:
+    description: Path the SARIF report is written to, relative to working-directory.
+    required: false
+    default: aact.sarif
+  upload-sarif:
+    description: >
+      Upload the report to Code Scanning. Requires `security-events: write`, and
+      GitHub Advanced Security on private repositories.
+    required: false
+    default: "true"
+  annotations:
+    description: >
+      Annotate the pull request diff with one annotation per violation. Works
+      without Code Scanning, including on private repositories.
+    required: false
+    default: "true"
+  fail-on-violations:
+    description: Fail the job when aact reports violations. Tool errors always fail.
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: "aact exit code: 0 clean, 1 violations, 2 tool error."
+    value: ${{ steps.check.outputs.exit-code }}
+  violations:
+    description: Number of violations in the report.
+    value: ${{ steps.check.outputs.violations }}
+  sarif-file:
+    description: Path to the generated SARIF report, relative to the workspace.
+    value: ${{ steps.check.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run aact check
+      id: check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      # Inputs travel through env, never interpolated into the script body —
+      # `${{ }}` inside `run:` is a script-injection sink.
+      env:
+        AACT_SOURCE: ${{ inputs.source }}
+        AACT_CONFIG: ${{ inputs.config }}
+        AACT_VERSION: ${{ inputs.version }}
+        SARIF_FILE: ${{ inputs.sarif-file }}
+        ANNOTATIONS: ${{ inputs.annotations }}
+      run: |
+        set -uo pipefail
+
+        args=(check --sarif)
+        [[ -n "$AACT_SOURCE" ]] && args+=("$AACT_SOURCE")
+        [[ -n "$AACT_CONFIG" ]] && args+=(--config "$AACT_CONFIG")
+
+        npx --yes "aact@${AACT_VERSION}" "${args[@]}" > "$SARIF_FILE"
+        code=$?
+        echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
+
+        # Exit 2 is a tool error — config invalid, source missing, parse failed.
+        # The report is unusable, so fail here instead of uploading garbage.
+        if [[ "$code" -ge 2 ]]; then
+          echo "::error title=aact::aact exited with ${code} (tool error). See the log above."
+          exit "$code"
+        fi
+
+        # SARIF paths are relative to the working directory; annotations and
+        # upload-sarif both want them relative to the workspace root.
+        rel="${PWD#"$GITHUB_WORKSPACE"}"
+        rel="${rel#/}"
+        prefix=""
+        [[ -n "$rel" ]] && prefix="${rel}/"
+
+        echo "sarif-file=${prefix}${SARIF_FILE}" >> "$GITHUB_OUTPUT"
+
+        count=""
+        if command -v jq > /dev/null; then
+          count="$(jq '[.runs[].results[]] | length' "$SARIF_FILE" 2>/dev/null || echo "")"
+
+          # One annotation per violation, rendered straight into the PR diff.
+          # Independent of Code Scanning, so it also works where SARIF upload
+          # is unavailable.
+          if [[ "$ANNOTATIONS" == "true" ]]; then
+            jq -r --arg p "$prefix" '
+              .runs[].results[]
+              | .locations[0].physicalLocation as $l
+              | (if .level == "error" then "error"
+                 elif .level == "note" then "notice"
+                 else "warning" end) as $gh
+              | "::\($gh) file=\($p + $l.artifactLocation.uri)"
+                + ",line=\($l.region.startLine // 1)"
+                + ",col=\($l.region.startColumn // 1)"
+                + ",endLine=\($l.region.endLine // $l.region.startLine // 1)"
+                + ",endColumn=\($l.region.endColumn // 1)"
+                + ",title=aact/\(.ruleId)"
+                + "::\(.message.text | gsub("\n"; "%0A"))"
+            ' "$SARIF_FILE" 2>/dev/null || true
+          fi
+        fi
+        echo "violations=${count}" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF to Code Scanning
+      if: ${{ inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.check.outputs.sarif-file }}
+
+    # Uploading first and failing second is the whole point of the ordering:
+    # alerts land in Code Scanning even when the job goes red.
+    - name: Fail on violations
+      if: ${{ inputs.fail-on-violations == 'true' && steps.check.outputs.exit-code == '1' }}
+      shell: bash
+      env:
+        VIOLATIONS: ${{ steps.check.outputs.violations }}
+      run: |
+        echo "::error title=aact::Found ${VIOLATIONS:-} architecture violation(s)."
+        exit 1

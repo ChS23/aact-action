@@ -1,0 +1,104 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  violations:
+    name: reports violations (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: aact
+        uses: ./
+        with:
+          working-directory: test/fixture/violating
+          # Uploading fixture findings would pollute this repo's Security tab.
+          upload-sarif: false
+          fail-on-violations: false
+
+      - name: Assert outputs
+        env:
+          EXIT_CODE: ${{ steps.aact.outputs.exit-code }}
+          VIOLATIONS: ${{ steps.aact.outputs.violations }}
+          SARIF: ${{ steps.aact.outputs.sarif-file }}
+        run: |
+          set -euo pipefail
+          [[ "$EXIT_CODE"  == "1" ]] || { echo "expected exit 1, got '$EXIT_CODE'"; exit 1; }
+          [[ "$VIOLATIONS" == "1" ]] || { echo "expected 1 violation, got '$VIOLATIONS'"; exit 1; }
+          [[ "$SARIF" == "test/fixture/violating/aact.sarif" ]] \
+            || { echo "unexpected sarif path '$SARIF'"; exit 1; }
+          jq -e '.runs[0].results[0].ruleId == "crud"' "$SARIF" > /dev/null
+
+  clean:
+    name: passes on a clean model
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: aact
+        uses: ./
+        with:
+          working-directory: test/fixture/clean
+          upload-sarif: false
+
+      - name: Assert outputs
+        env:
+          EXIT_CODE: ${{ steps.aact.outputs.exit-code }}
+          VIOLATIONS: ${{ steps.aact.outputs.violations }}
+        run: |
+          set -euo pipefail
+          [[ "$EXIT_CODE"  == "0" ]] || { echo "expected exit 0, got '$EXIT_CODE'"; exit 1; }
+          [[ "$VIOLATIONS" == "0" ]] || { echo "expected 0 violations, got '$VIOLATIONS'"; exit 1; }
+
+  gating:
+    name: fails the job when gating is on
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: aact
+        continue-on-error: true
+        uses: ./
+        with:
+          working-directory: test/fixture/violating
+          upload-sarif: false
+          # default fail-on-violations: true
+
+      - name: Assert the step failed
+        if: ${{ steps.aact.outcome != 'failure' }}
+        run: |
+          echo "expected the action to fail the step, got '${{ steps.aact.outcome }}'"
+          exit 1
+
+  tool-error:
+    name: exit 2 fails regardless of gating
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: aact
+        continue-on-error: true
+        uses: ./
+        with:
+          source: ./does-not-exist.puml
+          working-directory: test/fixture/clean
+          upload-sarif: false
+          # Even with gating off, a tool error must fail.
+          fail-on-violations: false
+
+      - name: Assert the step failed
+        if: ${{ steps.aact.outcome != 'failure' }}
+        run: |
+          echo "expected a tool error to fail the step, got '${{ steps.aact.outcome }}'"
+          exit 1

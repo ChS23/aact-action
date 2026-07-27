@@ -1,0 +1,13 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+' Database access goes through the repository — nothing to report.
+System_Boundary(checkout, "Checkout") {
+  Container(orders, "Orders Service")
+  Container(orders_repo, "Orders Repo", "PostgreSQL driver")
+  ContainerDb(orders_db, "Orders DB")
+}
+
+Rel(orders, orders_repo, "reads/writes")
+Rel(orders_repo, orders_db, "PostgreSQL")
+@enduml
