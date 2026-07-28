@@ -40,6 +40,15 @@ jobs:
             || { echo "unexpected sarif path '$SARIF'"; exit 1; }
           jq -e '.runs[0].results[0].ruleId == "crud"' "$SARIF" > /dev/null
 
+          # Paths inside the report are already workspace-relative. Annotations
+          # are emitted verbatim, so a doubled prefix here means broken
+          # annotations in the PR diff.
+          jq -e '
+            .runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri
+            == "test/fixture/violating/architecture.puml"
+          ' "$SARIF" > /dev/null \
+            || { echo "unexpected artifact uri:"; jq '.runs[0].results[0].locations' "$SARIF"; exit 1; }
+
   clean:
     name: passes on a clean model
     runs-on: ubuntu-latest

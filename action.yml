@@ -95,8 +95,10 @@ runs:
           exit "$code"
         fi
 
-        # SARIF paths are relative to the working directory; annotations and
-        # upload-sarif both want them relative to the workspace root.
+        # The report file itself lands in the working directory, while
+        # upload-sarif wants a workspace-relative path. Paths *inside* the
+        # report need no such fixup — aact already relativizes them against
+        # the git top level.
         rel="${PWD#"$GITHUB_WORKSPACE"}"
         rel="${rel#/}"
         prefix=""
@@ -112,13 +114,13 @@ runs:
           # Independent of Code Scanning, so it also works where SARIF upload
           # is unavailable.
           if [[ "$ANNOTATIONS" == "true" ]]; then
-            jq -r --arg p "$prefix" '
+            jq -r '
               .runs[].results[]
               | .locations[0].physicalLocation as $l
               | (if .level == "error" then "error"
                  elif .level == "note" then "notice"
                  else "warning" end) as $gh
-              | "::\($gh) file=\($p + $l.artifactLocation.uri)"
+              | "::\($gh) file=\($l.artifactLocation.uri)"
                 + ",line=\($l.region.startLine // 1)"
                 + ",col=\($l.region.startColumn // 1)"
                 + ",endLine=\($l.region.endLine // $l.region.startLine // 1)"
