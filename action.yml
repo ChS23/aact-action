@@ -8,7 +8,10 @@ branding:
 
 inputs:
   source:
-    description: Architecture source — file or directory. Omit to take it from aact.config.ts.
+    description: >
+      Architecture source — file or directory. Omit to take it from aact.config.ts.
+      Needs aact newer than 3.0.0-beta.29; older versions ignore it and fall back
+      to the config.
     required: false
     default: ""
   config:
@@ -71,11 +74,15 @@ runs:
         SARIF_FILE: ${{ inputs.sarif-file }}
         ANNOTATIONS: ${{ inputs.annotations }}
       run: |
+        # GitHub runs composite bash steps with `-e`. We inspect aact's exit
+        # code by hand, so turn it off — otherwise the first false condition
+        # kills the step before aact even runs.
+        set +e
         set -uo pipefail
 
         args=(check --sarif)
-        [[ -n "$AACT_SOURCE" ]] && args+=("$AACT_SOURCE")
-        [[ -n "$AACT_CONFIG" ]] && args+=(--config "$AACT_CONFIG")
+        if [[ -n "$AACT_SOURCE" ]]; then args+=("$AACT_SOURCE"); fi
+        if [[ -n "$AACT_CONFIG" ]]; then args+=(--config "$AACT_CONFIG"); fi
 
         npx --yes "aact@${AACT_VERSION}" "${args[@]}" > "$SARIF_FILE"
         code=$?

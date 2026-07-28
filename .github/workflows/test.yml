@@ -91,7 +91,7 @@ jobs:
         continue-on-error: true
         uses: ./
         with:
-          source: ./does-not-exist.puml
+          config: ./does-not-exist.config.ts
           working-directory: test/fixture/clean
           upload-sarif: false
           # Even with gating off, a tool error must fail.

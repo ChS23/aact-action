@@ -42,7 +42,7 @@ Violations show up in two places: as annotations on the changed lines, and under
 
 | Input                | Default      | Description                                                                                     |
 | -------------------- | ------------ | ----------------------------------------------------------------------------------------------- |
-| `source`             | —            | Architecture file or directory. Omit to take it from the config.                                |
+| `source`             | —            | Architecture file or directory. Omit to take it from the config. Needs aact newer than `3.0.0-beta.29`. |
 | `config`             | —            | Path to the aact config. Defaults to auto-discovery from the working directory.                 |
 | `version`            | `beta`       | npm version or dist-tag of aact to run.                                                         |
 | `working-directory`  | `.`          | Directory to run aact in.                                                                       |
@@ -86,14 +86,23 @@ available, but diff annotations still are:
     working-directory: services/checkout
 ```
 
-**No config file — point straight at a source.** Format is detected from the
-path, so this works on Compose and Kubernetes manifests too:
+**No architecture file yet?** aact reads Docker Compose and Kubernetes
+manifests as a source, so you can lint what you already have. Point the config
+at them:
 
-```yaml
-- uses: ChS23/aact-action@v1
-  with:
-    source: ./docker-compose.yml
+```ts
+// aact.config.ts
+import type { AactConfig } from "aact";
+
+export default {
+  source: { type: "compose", path: "./docker-compose.yml" },
+  rules: { crud: true, acyclic: true },
+} satisfies AactConfig;
 ```
+
+Passing a source directly on the action (`source: ./docker-compose.yml`) skips
+the config file, but needs aact newer than `3.0.0-beta.29` — the currently
+published `beta` ignores it and falls back to the config.
 
 **Pin the aact version** instead of tracking the `beta` tag:
 
