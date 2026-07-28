@@ -1,0 +1,23 @@
+# Manual end-to-end check of the Code Scanning upload. Kept out of the
+# regular test workflow because every run publishes fixture findings to this
+# repository's Security tab.
+name: verify upload
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./
+        with:
+          working-directory: test/fixture/violating
+          upload-sarif: true
+          fail-on-violations: false
